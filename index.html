@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Mangekyō — リアル光学万華鏡</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23060709' stroke='%23d2c09e' stroke-width='2.5'/%3E%3Cg stroke='%23d2c09e' stroke-width='1.8' fill='none' opacity='0.9'%3E%3Cpolygon points='32,8 52.8,20 52.8,44 32,56 11.2,44 11.2,20'/%3E%3Cpolygon points='32,14 47.6,41 16.4,41'/%3E%3Cpolygon points='32,50 16.4,23 47.6,23'/%3E%3C/g%3E%3Ccircle cx='32' cy='32' r='4.5' fill='%23d2c09e'/%3E%3C/svg%3E" />
+  <meta name="description" content="3D物理と光学多重反射シェーダーによるインタラクティブ万華鏡Webアプリ。" />
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <main id="app" class="app-shell" aria-label="リアル光学万華鏡">
+    <h1 class="sr-only">Mangekyō — リアル光学万華鏡</h1>
+    <div id="stage" class="kaleidoscope-stage">
+      <canvas id="kaleidoscope-canvas" class="kaleidoscope-canvas" aria-label="万華鏡の光学ビューポート"></canvas>
+      <div id="eyepiece-ring" class="eyepiece-ring" aria-hidden="true"></div>
+      <div id="interaction-hint" class="interaction-hint" aria-live="polite">
+        ドラッグで回転 ・ ダブルクリックで自動回転
+      </div>
+    </div>
+    <div id="ui-root" class="ui-root"></div>
+    <div id="fallback-overlay" class="fallback-overlay" hidden role="alert">
+      <div class="fallback-card">
+        <h2>WebGL2 を利用できません</h2>
+        <p id="fallback-message">お使いのブラウザでは WebGL2 を利用できません。</p>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

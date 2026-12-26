@@ -1,0 +1,265 @@
+// Device orientation (tilt gravity) and gentle shake detection controller
+
+import { clamp } from '../../math/vec3.js';
+
+const DEG_TO_RAD = Math.PI / 180;
+const SHAKE_COOLDOWN_MS = 700;
+
+export class GyroController {
+  /**
+   * @param {{ onShake?: (intensity: number) => void }} [options]
+   */
+  constructor({ onShake } = {}) {
+    this._onShake = typeof onShake === 'function' ? onShake : null;
+
+    this._enabled = false;
+    this._hasOrientationData = false;
+    this._motionAttached = false;
+
+    // Low-pass filtered normalized gravity in [-1, 1]
+    this._gx = 0;
+    this._gy = 0;
+
+    // Fallback gravity estimator for accelerationIncludingGravity
+    this._gravEstInit = false;
+    this._gravEstX = 0;
+    this._gravEstY = 0;
+    this._gravEstZ = 0;
+    this._lastShakeTime = 0;
+
+    this._onOrientation = this._handleOrientation.bind(this);
+    this._onMotion = this._handleMotion.bind(this);
+  }
+
+  static isSupported() {
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      return false;
+    }
+    const hasIosPermission =
+      typeof window.DeviceOrientationEvent.requestPermission === 'function';
+    const hasTouch =
+      'ontouchstart' in window ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    return hasIosPermission || hasTouch;
+  }
+
+  _getScreenAngle() {
+    if (typeof window === 'undefined') return 0;
+    const rawAngle =
+      typeof window.screen?.orientation?.angle === 'number'
+        ? window.screen.orientation.angle
+        : typeof window.orientation === 'number'
+          ? window.orientation
+          : 0;
+    return ((Math.round(rawAngle / 90) * 90) % 360 + 360) % 360;
+  }
+
+  _handleOrientation(e) {
+    if (!this._enabled) return;
+    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
+    if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+
+    // Device-frame gravity projection in screen plane (+X right, +Y up)
+    const sx = Math.sin(e.gamma * DEG_TO_RAD);
+    const sy = -Math.sin(e.beta * DEG_TO_RAD);
+
+    const screenAngle = this._getScreenAngle();
+    let rawGx = sx;
+    let rawGy = sy;
+
+    if (screenAngle === 90) {
+      rawGx = -sy;
+      rawGy = sx;
+    } else if (screenAngle === 270) {
+      rawGx = sy;
+      rawGy = -sx;
+    } else if (screenAngle === 180) {
+      rawGx = -sx;
+      rawGy = -sy;
+    }
+
+    const targetGx = clamp(rawGx * 1.15, -1, 1);
+    const targetGy = clamp(rawGy * 1.15, -1, 1);
+
+    if (!this._hasOrientationData) {
+      this._gx = targetGx;
+      this._gy = targetGy;
+      this._hasOrientationData = true;
+    } else {
+      const alpha = 0.18;
+      this._gx = clamp(this._gx + (targetGx - this._gx) * alpha, -1, 1);
+      this._gy = clamp(this._gy + (targetGy - this._gy) * alpha, -1, 1);
+    }
+  }
+
+  _handleMotion(e) {
+    if (!this._enabled || !this._onShake) return;
+
+    let lx = null;
+    let ly = null;
+    let lz = null;
+
+    const acc = e.acceleration;
+    if (
+      acc &&
+      typeof acc.x === 'number' &&
+      typeof acc.y === 'number' &&
+      typeof acc.z === 'number' &&
+      Number.isFinite(acc.x) &&
+      Number.isFinite(acc.y) &&
+      Number.isFinite(acc.z)
+    ) {
+      lx = acc.x;
+      ly = acc.y;
+      lz = acc.z;
+    } else {
+      const accG = e.accelerationIncludingGravity;
+      if (
+        accG &&
+        typeof accG.x === 'number' &&
+        typeof accG.y === 'number' &&
+        typeof accG.z === 'number' &&
+        Number.isFinite(accG.x) &&
+        Number.isFinite(accG.y) &&
+        Number.isFinite(accG.z)
+      ) {
+        if (!this._gravEstInit) {
+          this._gravEstX = accG.x;
+          this._gravEstY = accG.y;
+          this._gravEstZ = accG.z;
+          this._gravEstInit = true;
+          return;
+        }
+        const gAlpha = 0.85;
+        this._gravEstX = gAlpha * this._gravEstX + (1 - gAlpha) * accG.x;
+        this._gravEstY = gAlpha * this._gravEstY + (1 - gAlpha) * accG.y;
+        this._gravEstZ = gAlpha * this._gravEstZ + (1 - gAlpha) * accG.z;
+
+        lx = accG.x - this._gravEstX;
+        ly = accG.y - this._gravEstY;
+        lz = accG.z - this._gravEstZ;
+      }
+    }
+
+    if (lx === null) return;
+
+    const magnitude = Math.hypot(lx, ly, lz);
+    const threshold = 11.5; // Gentle handheld shake in m/s^2
+    if (magnitude < threshold) return;
+
+    const now = performance.now();
+    if (now - this._lastShakeTime < SHAKE_COOLDOWN_MS) return;
+
+    this._lastShakeTime = now;
+    const intensity = clamp((magnitude - 9.0) / 14.0, 0.4, 1.6);
+    this._onShake(intensity);
+  }
+
+  /**
+   * Requests sensor permissions on iOS 13+ if required and starts listening.
+   * @returns {Promise<{ ok: boolean, message: string }>}
+   */
+  async enable() {
+    if (!GyroController.isSupported()) {
+      return {
+        ok: false,
+        message: 'この端末は傾きセンサーに対応していません',
+      };
+    }
+
+    if (this._enabled) {
+      return {
+        ok: true,
+        message: '傾きセンサーが有効です',
+      };
+    }
+
+    // iOS 13+ requires explicit user-gesture permission
+    if (typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+      try {
+        const perm = await window.DeviceOrientationEvent.requestPermission();
+        if (perm !== 'granted') {
+          return {
+            ok: false,
+            message: '傾きセンサーのアクセスが許可されませんでした',
+          };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err && err.name === 'NotAllowedError'
+              ? '傾きセンサーのアクセスが許可されませんでした'
+              : '傾きセンサーの権限取得に失敗しました（HTTPS環境が必要です）',
+        };
+      }
+    }
+
+    let canUseMotion = 'DeviceMotionEvent' in window;
+    if (
+      canUseMotion &&
+      typeof window.DeviceMotionEvent?.requestPermission === 'function'
+    ) {
+      try {
+        const motionPerm = await window.DeviceMotionEvent.requestPermission();
+        canUseMotion = motionPerm === 'granted';
+      } catch {
+        canUseMotion = false;
+      }
+    }
+
+    this._enabled = true;
+    this._hasOrientationData = false;
+    this._gravEstInit = false;
+    this._gx = 0;
+    this._gy = 0;
+
+    window.addEventListener('deviceorientation', this._onOrientation, {
+      passive: true,
+    });
+
+    if (canUseMotion) {
+      window.addEventListener('devicemotion', this._onMotion, {
+        passive: true,
+      });
+      this._motionAttached = true;
+    } else {
+      this._motionAttached = false;
+    }
+
+    return {
+      ok: true,
+      message: '傾きセンサー有効（端末を傾けるとビーズが動きます）',
+    };
+  }
+
+  disable() {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('deviceorientation', this._onOrientation);
+      if (this._motionAttached) {
+        window.removeEventListener('devicemotion', this._onMotion);
+      }
+    }
+    this._enabled = false;
+    this._hasOrientationData = false;
+    this._motionAttached = false;
+    this._gravEstInit = false;
+    this._gx = 0;
+    this._gy = 0;
+  }
+
+  /**
+   * Returns normalized screen-plane gravity when enabled and receiving events.
+   * @returns {{ gx: number, gy: number } | null}
+   */
+  getGravity() {
+    if (!this._enabled || !this._hasOrientationData) {
+      return null;
+    }
+    return { gx: this._gx, gy: this._gy };
+  }
+
+  destroy() {
+    this.disable();
+  }
+}
