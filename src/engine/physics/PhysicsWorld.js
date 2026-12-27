@@ -683,8 +683,15 @@ export class PhysicsWorld {
     const visc = this.oilViscosity;
     const omega = this.barrelAngularVelocity;
 
+    const hasGyro = Boolean(this._gyroGravity);
     const { gx, gy } = this._getLocalGravity();
-    const gravityMag = isOil ? 0.55 : 3.4;
+    const gravityMag = isOil
+      ? hasGyro
+        ? 2.2 + (1.0 - visc) * 1.0
+        : 0.55
+      : hasGyro
+        ? 4.6
+        : 3.4;
 
     const linearDamping = isOil ? 2.6 + visc * 4.2 : 0.18;
     const angularDamping = isOil ? 2.2 + visc * 3.8 : 0.42;
@@ -694,7 +701,8 @@ export class PhysicsWorld {
     const linDecay = Math.exp(-linearDamping * dt);
     const angDecay = Math.exp(-angularDamping * dt);
 
-    const convectionStrength = isOil ? 0.46 + (1.0 - visc) * 0.34 : 0;
+    const baseConvection = isOil ? 0.46 + (1.0 - visc) * 0.34 : 0;
+    const convectionStrength = hasGyro ? baseConvection * 0.55 : baseConvection;
     const flow = this._flowTmp;
     const bodies = this.bodies;
     const n = bodies.length;
@@ -973,10 +981,10 @@ export class PhysicsWorld {
     }
 
     // 4. Update fine glitter & micro-bubble particles
-    this._stepGlitter(dt, isOil, visc, omega, gx, gy);
+    this._stepGlitter(dt, isOil, visc, omega, gx, gy, hasGyro);
   }
 
-  _stepGlitter(dt, isOil, visc, omega, gx, gy) {
+  _stepGlitter(dt, isOil, visc, omega, gx, gy, hasGyro = false) {
     const flow = this._flowTmp;
     const glitter = this.glitter;
     const damp = isOil ? Math.exp(-(3.1 + visc * 4.4) * dt) : Math.exp(-1.6 * dt);
@@ -988,13 +996,19 @@ export class PhysicsWorld {
 
       if (isOil) {
         oilConvectionField(flow, g.x, g.y, g.z, this.time * 1.15 + g.phase * 0.06);
-        const swirlGain = 0.65 + (1.0 - visc) * 0.45;
+        const swirlGain = (0.65 + (1.0 - visc) * 0.45) * (hasGyro ? 0.65 : 1.0);
         g.vx += flow[0] * swirlGain * dt;
         g.vy += flow[1] * swirlGain * dt;
         g.vz += flow[2] * swirlGain * 0.55 * dt;
 
         // Micro-bubbles rise softly against gravity; glitter flecks settle gently
-        const gScale = g.isBubble ? -0.18 : 0.11;
+        const gScale = hasGyro
+          ? g.isBubble
+            ? -0.65
+            : 0.48
+          : g.isBubble
+            ? -0.18
+            : 0.11;
         g.vx += gx * gScale * dt;
         g.vy += gy * gScale * dt;
 
