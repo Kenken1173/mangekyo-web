@@ -91,6 +91,14 @@ export class KaleidoscopeEngine {
       onShake: (intensity) => {
         this.shake(intensity);
       },
+      onUnavailable: (message) => {
+        if (this._destroyed) return;
+        this._physics.setGyroGravity(null);
+        this._store.setState(
+          { gyroEnabled: false, gyroStatus: message },
+          'gyro'
+        );
+      },
     });
 
     // Runtime loop state
