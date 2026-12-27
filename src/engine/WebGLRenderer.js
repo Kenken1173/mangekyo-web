@@ -27,6 +27,8 @@ import {
   QUAD_VERT,
 } from './shaders/kaleidoscopeShaders.js';
 
+const MAX_RENDER_DIM = 4096;
+
 const TRIANGLE_TYPE_TO_ID = {
   equilateral: 0,
   isosceles: 1,
@@ -153,11 +155,27 @@ export class WebGLRenderer {
     this.customImageTex = null;
     this.customImageAspect = 1.0;
 
+    // Determine safe upper bound for renderbuffer/texture dimensions
+    const glMaxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const glMaxRbo = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+    const glMaxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    const hwMax = Math.min(
+      Number.isFinite(glMaxTex) && glMaxTex > 0 ? glMaxTex : MAX_RENDER_DIM,
+      Number.isFinite(glMaxRbo) && glMaxRbo > 0 ? glMaxRbo : MAX_RENDER_DIM,
+      glMaxViewport && Number.isFinite(glMaxViewport[0]) && glMaxViewport[0] > 0
+        ? glMaxViewport[0]
+        : MAX_RENDER_DIM,
+      glMaxViewport && Number.isFinite(glMaxViewport[1]) && glMaxViewport[1] > 0
+        ? glMaxViewport[1]
+        : MAX_RENDER_DIM
+    );
+    this.maxRenderDim = Math.max(2, Math.min(MAX_RENDER_DIM, hwMax));
+
     // Pass 1 cell FBO (1024 desktop / 640 mobile) with depth renderbuffer
     const isCompact =
       typeof window !== 'undefined' &&
       Math.min(window.innerWidth, window.innerHeight) < 700;
-    this.cellSize = isCompact ? 640 : 1024;
+    this.cellSize = Math.min(isCompact ? 640 : 1024, this.maxRenderDim);
     this.cellFbo = this._createFramebuffer(this.cellSize, this.cellSize, true);
 
     // Screen-sized Pass 2 mirror FBO and half-res Bloom ping-pong FBOs
@@ -184,32 +202,62 @@ export class WebGLRenderer {
   resize(cssWidth, cssHeight) {
     if (this._disposed) return;
 
+    const safeCssW = Number.isFinite(cssWidth) && cssWidth > 0 ? cssWidth : 1;
+    const safeCssH = Number.isFinite(cssHeight) && cssHeight > 0 ? cssHeight : 1;
     const dpr =
       typeof window !== 'undefined'
         ? Math.min(window.devicePixelRatio || 1, 2.0)
         : 1.0;
-    const w = Math.max(2, Math.round(cssWidth * dpr));
-    const h = Math.max(2, Math.round(cssHeight * dpr));
+
+    let w = Math.max(2, Math.round(safeCssW * dpr));
+    let h = Math.max(2, Math.round(safeCssH * dpr));
+
+    const maxDim = this.maxRenderDim;
+    if (w > maxDim || h > maxDim) {
+      const scale = maxDim / Math.max(w, h);
+      w = Math.max(2, Math.round(w * scale));
+      h = Math.max(2, Math.round(h * scale));
+    }
 
     if (w === this.width && h === this.height && this.mirrorFbo) {
       return;
     }
 
+    const nextBloomWidth = Math.max(2, Math.floor(w * 0.5));
+    const nextBloomHeight = Math.max(2, Math.floor(h * 0.5));
+
+    let nextMirrorFbo = null;
+    let nextBloomFboA = null;
+    let nextBloomFboB = null;
+    try {
+      nextMirrorFbo = this._createFramebuffer(w, h, false);
+      nextBloomFboA = this._createFramebuffer(nextBloomWidth, nextBloomHeight, false);
+      nextBloomFboB = this._createFramebuffer(nextBloomWidth, nextBloomHeight, false);
+    } catch (err) {
+      this._deleteFramebuffer(nextMirrorFbo);
+      this._deleteFramebuffer(nextBloomFboA);
+      this._deleteFramebuffer(nextBloomFboB);
+      console.error('[WebGLRenderer] Failed to reallocate framebuffers:', err);
+      return;
+    }
+
+    const prevMirrorFbo = this.mirrorFbo;
+    const prevBloomFboA = this.bloomFboA;
+    const prevBloomFboB = this.bloomFboB;
+
     this.width = w;
     this.height = h;
     this.canvas.width = w;
     this.canvas.height = h;
+    this.bloomWidth = nextBloomWidth;
+    this.bloomHeight = nextBloomHeight;
+    this.mirrorFbo = nextMirrorFbo;
+    this.bloomFboA = nextBloomFboA;
+    this.bloomFboB = nextBloomFboB;
 
-    this.bloomWidth = Math.max(2, Math.floor(w * 0.5));
-    this.bloomHeight = Math.max(2, Math.floor(h * 0.5));
-
-    this._deleteFramebuffer(this.mirrorFbo);
-    this._deleteFramebuffer(this.bloomFboA);
-    this._deleteFramebuffer(this.bloomFboB);
-
-    this.mirrorFbo = this._createFramebuffer(w, h, false);
-    this.bloomFboA = this._createFramebuffer(this.bloomWidth, this.bloomHeight, false);
-    this.bloomFboB = this._createFramebuffer(this.bloomWidth, this.bloomHeight, false);
+    this._deleteFramebuffer(prevMirrorFbo);
+    this._deleteFramebuffer(prevBloomFboA);
+    this._deleteFramebuffer(prevBloomFboB);
   }
 
   setCustomImage(imgOrNull) {
@@ -245,7 +293,14 @@ export class WebGLRenderer {
   }
 
   render(physicsWorld, state, barrelAngle = 0, time = 0) {
-    if (this._disposed || !physicsWorld || !state || !this.mirrorFbo) {
+    if (
+      this._disposed ||
+      !physicsWorld ||
+      !state ||
+      !this.mirrorFbo ||
+      !this.bloomFboA ||
+      !this.bloomFboB
+    ) {
       return;
     }
 
