@@ -117,8 +117,23 @@ async function waitAnimationFrames(page, count = 4) {
 }
 
 async function wakeDock(page) {
-  await page.mouse.move(640, 400);
-  await expect(page.locator('#floating-dock')).not.toHaveClass(/is-hidden/);
+  const dock = page.locator('#floating-dock');
+  await page.evaluate(() => {
+    window.dispatchEvent(new MouseEvent('mousemove'));
+    const el = document.getElementById('floating-dock');
+    if (el) {
+      el.dispatchEvent(new MouseEvent('mouseenter'));
+    }
+  });
+  await expect(dock).not.toHaveClass(/is-hidden/);
+  await expect
+    .poll(() =>
+      dock.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return style.pointerEvents === 'auto' && Number(style.opacity) > 0.9;
+      })
+    )
+    .toBe(true);
 }
 
 test.describe('Mangekyo Web E2E smoke tests', () => {
