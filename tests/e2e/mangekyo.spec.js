@@ -147,7 +147,7 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     await expect(page.locator('#kaleidoscope-canvas')).toBeVisible();
     await expect(page.locator('#fallback-overlay')).toBeHidden();
 
-    await waitAnimationFrames(page, 6);
+    await waitAnimationFrames(page, 3);
 
     const webglHealth = await page.evaluate(() => {
       const app = window.__mangekyo;
@@ -210,7 +210,7 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     await guards.installCspListener();
 
     await page.goto('/');
-    await waitAnimationFrames(page, 3);
+    await waitAnimationFrames(page, 2);
     await wakeDock(page);
 
     // Toggle auto-rotate from the floating dock
@@ -295,7 +295,7 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     );
     expect(nextPalette).not.toBe(prevPalette);
 
-    await waitAnimationFrames(page, 4);
+    await waitAnimationFrames(page, 2);
     const glError = await page.evaluate(() => {
       const gl = window.__mangekyo.engine._renderer.gl;
       return gl.getError() === gl.NO_ERROR;
@@ -312,7 +312,7 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     await guards.installCspListener();
 
     await page.goto('/');
-    await waitAnimationFrames(page, 3);
+    await waitAnimationFrames(page, 2);
 
     // Space toggles auto-rotate
     const beforeSpace = await page.evaluate(
@@ -350,16 +350,17 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     expect(canvasBox).not.toBeNull();
     const cx = canvasBox.x + canvasBox.width / 2;
     const cy = canvasBox.y + canvasBox.height / 2;
+    const radius = Math.min(canvasBox.width, canvasBox.height) * 0.25;
 
     const angleBefore = await page.evaluate(
       () => window.__mangekyo.engine._barrelAngle
     );
-    await page.mouse.move(cx + 140, cy);
+    await page.mouse.move(cx + radius, cy);
     await page.mouse.down();
-    await page.mouse.move(cx + 100, cy + 100, { steps: 6 });
-    await page.mouse.move(cx, cy + 140, { steps: 6 });
+    await page.mouse.move(cx + radius * 0.7, cy + radius * 0.7, { steps: 5 });
+    await page.mouse.move(cx, cy + radius, { steps: 5 });
     await page.mouse.up();
-    await waitAnimationFrames(page, 4);
+    await waitAnimationFrames(page, 2);
 
     const angleAfter = await page.evaluate(
       () => window.__mangekyo.engine._barrelAngle
@@ -376,7 +377,7 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     await guards.installCspListener();
 
     await page.goto('/');
-    await waitAnimationFrames(page, 3);
+    await waitAnimationFrames(page, 2);
 
     await wakeDock(page);
     await page.locator('#btn-settings').click();
@@ -403,12 +404,12 @@ test.describe('Mangekyo Web E2E smoke tests', () => {
     // Background blend mode reveals blend slider
     await page.locator('#btn-image-mode-bg').click();
     await expect(page.locator('#group-custom-image-blend')).toBeVisible();
-    await waitAnimationFrames(page, 4);
+    await waitAnimationFrames(page, 2);
 
     // Switch back to glass chip mode
     await page.locator('#btn-image-mode-chip').click();
     await expect(page.locator('#group-custom-image-blend')).toBeHidden();
-    await waitAnimationFrames(page, 4);
+    await waitAnimationFrames(page, 2);
 
     // Clear custom image
     await page.locator('#btn-clear-custom-image').click();
